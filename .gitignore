@@ -1,0 +1,14 @@
+node_modules
+.next
+out
+.env*
+*.log
+.DS_Store
+next-env.d.ts
+freebuff.wrangler.jsonc
+.open-next
+.wrangler
+.open-next-*
+/freebuff-sites-build/
+/.open-next/
+/.wrangler/
