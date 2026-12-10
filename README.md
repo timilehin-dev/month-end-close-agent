@@ -13,8 +13,9 @@ No account. No database. No uploads. The files stay in the browser tab.
 ## What it does
 
 1. Reads two CSV files: a bank statement and a ledger / books export.
-2. Guesses the columns (date, description, reference, debit, credit, amount, balance)
-   from common Nigerian bank headers, and lets the user change every guess.
+2. Guesses the columns (date, description, reference, debit, credit, amount,
+   type / Dr-Cr, balance) from common bank and ledger headers, and lets the user change
+   every guess.
 3. Matches rows with plain deterministic code. No AI model is used, so no number is
    invented, guessed or changed.
 4. Shows the other side of the close:
@@ -40,7 +41,7 @@ npm run dev
 Open http://localhost:3000.
 
 ```bash
-npm test        # 19 unit tests
+npm test        # 26 unit tests
 npm run build   # production build
 ```
 
@@ -51,7 +52,11 @@ services.
 
 Matching runs in passes. Each pass runs only on rows that earlier passes did not use.
 Debit is read as money out (negative), credit as money in (positive), so both sides use
-the same sign. A single amount column is used exactly as given.
+the same sign. A single amount column is used exactly as given, unless a Type / Dr-Cr
+column is mapped. Then DR (also D, Debit, Withdrawal, OUT) makes the amount negative and
+CR (also C, Credit, Deposit, IN) makes it positive, in any letter case. If the type is
+missing or unknown, the written sign stands, and the page says so. A mapped debit or
+credit column wins over an amount plus type pair.
 
 1. **Exact amount and same date.** The tightest rule runs first.
 2. **Same amount and date inside the window.** The window is set by the user (default
@@ -85,7 +90,7 @@ Rows that stay unmatched get a suggested reason:
 Headers are lowercased and stripped of punctuation and bracketed units, then matched
 against known names: `Trans Date`, `Transaction Date`, `Value Date`, `Posting Date`,
 `Narration`, `Description`, `Particulars`, `Ref`, `Reference`, `Cheque No`, `Debit`,
-`Withdrawal`, `Credit`, `Deposit`, `Amount`, `Balance` and close variants. The
+`Withdrawal`, `Credit`, `Deposit`, `Amount`, `Type`, `Balance` and close variants. The
 transaction or posting date is preferred over the value date.
 
 ### Value parsing
@@ -94,6 +99,8 @@ transaction or posting date is preferred over the value date.
   `20261105`. Numeric dates are read day first.
 - Amounts: `₦1,234.50`, `1 234.50`, `(500.00)`, `500 DR`, `NGN2500`. Parentheses and
   `DR` mean negative.
+- Dr-Cr types: `DR`, `D`, `Debit`, `Withdrawal`, `OUT`; `CR`, `C`, `Credit`, `Deposit`,
+  `IN`. Case does not matter.
 
 ## Design decisions
 
@@ -116,7 +123,7 @@ transaction or posting date is preferred over the value date.
 
 ## Tests
 
-`npm test` runs 19 tests in `tests/reconcile.test.ts`:
+`npm test` runs 26 tests in `tests/reconcile.test.ts`:
 
 - exact match, including different wording
 - date tolerance inside and outside the window, and a zero-day window
@@ -126,6 +133,8 @@ transaction or posting date is preferred over the value date.
 - unmatched rows on both sides with reasons, including timing
 - summary counts, totals and biggest exceptions
 - messy Nigerian bank headers, a single signed amount column, date and amount formats
+- Dr-Cr type values: DR, CR, lowercase, unknown, and debit/credit winning over amount
+- common date headers, including the preference for transaction date over value date
 - the sample dataset's shape and planted exceptions
 
 ## Stack

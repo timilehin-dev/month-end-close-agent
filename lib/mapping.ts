@@ -6,6 +6,7 @@ export type Field =
   | 'debit'
   | 'credit'
   | 'amount'
+  | 'type'
   | 'balance';
 
 export type Mapping = Partial<Record<Field, number>>;
@@ -27,13 +28,14 @@ export const FIELD_DEFS: { field: Field; label: string; hint: string }[] = [
   { field: 'reference', label: 'Reference', hint: 'Ref, cheque number or transaction id.' },
   { field: 'debit', label: 'Debit', hint: 'Money out of the account.' },
   { field: 'credit', label: 'Credit', hint: 'Money into the account.' },
-  { field: 'amount', label: 'Amount', hint: 'Use only if there is one signed amount column.' },
+  { field: 'amount', label: 'Amount', hint: 'Use only if there is one amount column.' },
+  { field: 'type', label: 'Type / Dr-Cr', hint: 'DR or CR column. Used with a single amount column.' },
   { field: 'balance', label: 'Balance', hint: 'Running balance. Shown, not used in matching.' },
 ];
 
 const DATE_RULES: RegExp[] = [
-  /^(transactiondate|transdate|txndate|tradedate|postingdate|entrydate|bookdate|date)$/,
-  /^(valuedate|effectivedate)$/,
+  /^(transactiondate|transdate|trandate|txndate|tradedate|postingdate|entrydate|bookdate|date|dateoftransaction)$/,
+  /^(valuedate|valuedt|effectivedate)$/,
 ];
 
 const HEADER_RULES: [Field, RegExp][] = [
@@ -54,8 +56,15 @@ const HEADER_RULES: [Field, RegExp][] = [
     /^(credit|creditamount|credits|deposit|deposits|depositamount|cr|moneyin|inflow|paidin|lodgement|lodgment)$/,
   ],
   ['amount', /^(amount|transactionamount|txnamount|amt|value|amountngn|nairaamount)$/],
+  [
+    'type',
+    /^(type|drcr|drcrindicator|drcrflag|crdr|debitcredit|debitcreditindicator|transactiontype|entrytype|indicator)$/,
+  ],
   ['balance', /^(balance|runningbalance|closingbalance|ledgerbalance|availablebalance|bookbalance)$/],
 ];
+
+const DEBIT_TYPES = new Set(['dr', 'd', 'debit', 'withdrawal', 'withdrawals', 'out']);
+const CREDIT_TYPES = new Set(['cr', 'c', 'credit', 'deposit', 'deposits', 'in']);
 
 /** Lowercase and remove spaces, punctuation and bracketed units, e.g. "Debit Amount (NGN)". */
 export function normalizeHeader(header: string): string {
@@ -215,6 +224,8 @@ export interface BuildResult {
   rows: ReconRow[];
   skipped: number;
   error?: string;
+  /** Rows that used the amount column, and how many of those had no usable type value. */
+  typeInfo: { amountRows: number; untyped: number };
 }
 
 /**
@@ -223,18 +234,26 @@ export interface BuildResult {
  * use the same sign. A single amount column is used exactly as given.
  */
 export function buildRows(table: string[][], mapping: Mapping, side: Side): BuildResult {
-  if (!table.length) return { rows: [], skipped: 0, error: 'This file is empty.' };
+  if (!table.length)
+    return { rows: [], skipped: 0, typeInfo: { amountRows: 0, untyped: 0 }, error: 'This file is empty.' };
   if (mapping.date === undefined) {
-    return { rows: [], skipped: 0, error: 'Map a date column first.' };
+    return { rows: [], skipped: 0, typeInfo: { amountRows: 0, untyped: 0 }, error: 'Map a date column first.' };
   }
   const hasDebitCredit = mapping.debit !== undefined || mapping.credit !== undefined;
   if (!hasDebitCredit && mapping.amount === undefined) {
-    return { rows: [], skipped: 0, error: 'Map debit and credit columns, or an amount column.' };
+    return {
+      rows: [],
+      skipped: 0,
+      typeInfo: { amountRows: 0, untyped: 0 },
+      error: 'Map debit and credit columns, or an amount column.',
+    };
   }
 
   const headers = table[0].map((h, i) => h.trim() || `Column ${i + 1}`);
   const rows: ReconRow[] = [];
   let skipped = 0;
+  let amountRows = 0;
+  let untyped = 0;
 
   for (let i = 1; i < table.length; i++) {
     const cells = table[i];
@@ -249,13 +268,27 @@ export function buildRows(table: string[][], mapping: Mapping, side: Side): Buil
     const plain = parseAmount(cell('amount'));
 
     let amount: number | null = null;
+    let usedAmountColumn = false;
     if (debit !== null && debit !== 0) amount = -Math.abs(debit);
     else if (credit !== null && credit !== 0) amount = Math.abs(credit);
-    else if (plain !== null) amount = plain;
+    else if (plain !== null) {
+      amount = plain;
+      usedAmountColumn = true;
+    }
 
     if (!date || amount === null || amount === 0) {
       skipped++;
       continue;
+    }
+
+    let rowUntyped = false;
+    if (usedAmountColumn) {
+      const typeValue = cell('type').toLowerCase().replace(/[^a-z]/g, '');
+      if (DEBIT_TYPES.has(typeValue)) amount = -Math.abs(amount);
+      else if (CREDIT_TYPES.has(typeValue)) amount = Math.abs(amount);
+      else rowUntyped = true;
+      amountRows++;
+      if (rowUntyped) untyped++;
     }
 
     const raw: Record<string, string> = {};
@@ -276,5 +309,5 @@ export function buildRows(table: string[][], mapping: Mapping, side: Side): Buil
     });
   }
 
-  return { rows, skipped };
+  return { rows, skipped, typeInfo: { amountRows, untyped } };
 }
