@@ -264,6 +264,103 @@ describe('messy headers and values', () => {
   });
 });
 
+describe('type / Dr-Cr column', () => {
+  const text = [
+    'Date,Description,Amount,Type,Reference',
+    '2026-11-05,Payment,51581.00,DR,REF-1',
+    '2026-11-06,Receipt,420000.00,CR,REF-2',
+    '2026-11-07,Debit word,1000.00,Debit,REF-3',
+    '2026-11-08,Withdrawal,500.00,withdrawal,REF-4',
+    '2026-11-09,Deposit,700.00,deposit,REF-5',
+    '2026-11-10,Out,300.00,OUT,REF-6',
+    '2026-11-11,In,400.00,in,REF-7',
+    '2026-11-12,Lowercase,250.00,dr,REF-8',
+    '2026-11-13,Unknown,900.00,XYZ,REF-9',
+    '2026-11-14,Empty,,,REF-10',
+  ].join('\n');
+
+  it('detects the type column and applies DR and CR', () => {
+    const table = parseCsv(text);
+    const mapping = detectMapping(table[0]);
+    expect(mapping.type).toBe(3);
+
+    const built = buildRows(table, mapping, 'books');
+    expect(built.rows.map((item) => item.amount)).toEqual([
+      -51581, 420000, -1000, -500, 700, -300, 400, -250, 900,
+    ]);
+    expect(built.typeInfo.untyped).toBe(1);
+  });
+
+  it('accepts lowercase DR and CR values', () => {
+    const table = parseCsv(
+      ['Date,Description,Amount,Type', '05/11/2026,Lower,250.00,dr', '06/11/2026,Upper,250.00,Cr'].join('\n'),
+    );
+    const built = buildRows(table, detectMapping(table[0]), 'books');
+    expect(built.rows.map((item) => item.amount)).toEqual([-250, 250]);
+    expect(built.typeInfo.untyped).toBe(0);
+  });
+
+  it('keeps the written sign for an unknown type value and reports it', () => {
+    const table = parseCsv(['Date,Description,Amount,Type', '05/11/2026,Unknown,-75.50,MISC'].join('\n'));
+    const built = buildRows(table, detectMapping(table[0]), 'books');
+    expect(built.rows[0].amount).toBe(-75.5);
+    expect(built.typeInfo).toEqual({ amountRows: 1, untyped: 1 });
+  });
+
+  it('lets debit and credit columns win over amount and type', () => {
+    const table = parseCsv(
+      [
+        'Date,Description,Amount,Type,Debit,Credit',
+        '2026-11-05,Payment,999.00,CR,500.00,',
+        '2026-11-06,Receipt,999.00,DR,,700.00',
+      ].join('\n'),
+    );
+    const mapping = detectMapping(table[0]);
+    expect(mapping.amount).toBe(2);
+    expect(mapping.type).toBe(3);
+    expect(mapping.debit).toBe(4);
+    expect(mapping.credit).toBe(5);
+
+    const built = buildRows(table, mapping, 'books');
+    expect(built.rows.map((item) => item.amount)).toEqual([-500, 700]);
+    expect(built.typeInfo).toEqual({ amountRows: 0, untyped: 0 });
+  });
+
+  it('pairs a DR ledger line with a bank debit that differs only in date', () => {
+    const bankTable = parseCsv(
+      [
+        'Trans Date,Narration,Reference,Debit,Credit,Balance',
+        '05/11/2026,PAYMENT TO NIPOST,NIP-1,51581.00,,1000000.00',
+      ].join('\n'),
+    );
+    const booksTable = parseCsv(
+      ['Date,Description,Amount,Type,Reference', '24/11/2026,PAYMENT TO NIPOST,51581.00,DR,NIP-1'].join('\n'),
+    );
+    const bankRows = buildRows(bankTable, detectMapping(bankTable[0]), 'bank');
+    const booksRows = buildRows(booksTable, detectMapping(booksTable[0]), 'books');
+
+    const result = reconcile(bankRows.rows, booksRows.rows, defaults);
+    expect(result.matched).toHaveLength(1);
+    expect(result.matched[0].rule).toBe('reference');
+    expect(result.bankOnly).toHaveLength(0);
+    expect(result.booksOnly).toHaveLength(0);
+  });
+});
+
+describe('date headers', () => {
+  it('detects the common bank date headers', () => {
+    for (const header of ['Trans Date', 'Transaction Date', 'Value Date', 'Posting Date', 'Txn Date']) {
+      const mapping = detectMapping([header, 'Narration', 'Debit', 'Credit']);
+      expect(mapping.date, header).toBe(0);
+    }
+  });
+
+  it('prefers the transaction date over the value date', () => {
+    const mapping = detectMapping(['Value Date', 'Trans Date', 'Narration', 'Debit', 'Credit']);
+    expect(mapping.date).toBe(1);
+  });
+});
+
 describe('sample data', () => {
   it('loads about 80 bank rows and 75 ledger rows with the planted exceptions', () => {
     const sample = generateSample();
