@@ -6,6 +6,7 @@ import {
   FIELD_DEFS,
   buildRows,
   detectMapping,
+  type BuildResult,
   type Field,
   type Mapping,
   type ReconRow,
@@ -65,6 +66,20 @@ function downloadCsv(name: string, rows: (string | number)[][]) {
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+function typeNote(result: BuildResult, dataset: Dataset | null, label: string): string {
+  if (!dataset || result.typeInfo.amountRows === 0 || dataset.mapping.amount === undefined) {
+    return '';
+  }
+  if (dataset.mapping.type === undefined) {
+    return `The ${label} file has an amount column but no mapped Type / Dr–Cr column, so its amount values keep their sign as written.`;
+  }
+  if (result.typeInfo.untyped > 0) {
+    const count = result.typeInfo.untyped;
+    return `${count} ${label} row${count === 1 ? ' has' : 's have'} a Type value that is not DR or CR, so ${count === 1 ? 'that amount keeps' : 'those amounts keep'} ${count === 1 ? 'its' : 'their'} sign as written.`;
+  }
+  return '';
 }
 
 const isReady = (dataset: Dataset | null): boolean => {
@@ -168,27 +183,33 @@ function MappingPanel({
       {dataset ? (
         <>
           <div className="map-grid">
-            {FIELD_DEFS.map((definition) => (
-              <label className="map-field" key={definition.field}>
-                <span className="label">{definition.label}</span>
-                <select
-                  value={
-                    dataset.mapping[definition.field] === undefined
-                      ? ''
-                      : String(dataset.mapping[definition.field])
-                  }
-                  onChange={(event) => onField(side, definition.field, event.target.value)}
-                >
-                  <option value="">Not mapped</option>
-                  {dataset.headers.map((header, index) => (
-                    <option key={`${header}-${index}`} value={index}>
-                      {header}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
+            {FIELD_DEFS.map((definition) => {
+              const selected = dataset.mapping[definition.field];
+              return (
+                <label className="map-field" key={definition.field}>
+                  <span className="label">{definition.label}</span>
+                  <select
+                    key={`${dataset.name}:${definition.field}:${selected ?? 'none'}`}
+                    defaultValue={selected === undefined ? '' : String(selected)}
+                    onChange={(event) => onField(side, definition.field, event.target.value)}
+                  >
+                    <option value="">Not mapped</option>
+                    {dataset.headers.map((header, index) => (
+                      <option key={`${header}-${index}`} value={String(index)}>
+                        {header}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
           </div>
+
+          <p className="fine" style={{ marginTop: '12px' }}>
+            Type / Dr–Cr is used only with a single Amount column. DR makes the amount
+            negative; CR makes it positive. Debit and credit columns win when both are
+            mapped.
+          </p>
 
           <div className="preview">
             <span className="label">First rows, as read</span>
@@ -689,6 +710,15 @@ export default function Page() {
                 }`
               : 'Pick a file for each side.'}
           </p>
+          {built && bank && books
+            ? [typeNote(built.bank, bank, 'bank'), typeNote(built.books, books, 'ledger')]
+                .filter(Boolean)
+                .map((note) => (
+                  <p className="fine" key={note} style={{ marginTop: '8px' }}>
+                    {note}
+                  </p>
+                ))
+            : null}
         </section>
       ) : null}
 
@@ -1182,6 +1212,15 @@ export default function Page() {
             These results come from the two files in this tab. Nothing was uploaded. Check
             every exception against the source documents before you post a correction.
           </p>
+          {built
+            ? [typeNote(built.bank, bank, 'bank'), typeNote(built.books, books, 'ledger')]
+                .filter(Boolean)
+                .map((note) => (
+                  <p className="fine" key={note} style={{ marginTop: '8px' }}>
+                    {note}
+                  </p>
+                ))
+            : null}
         </>
       ) : null}
 
